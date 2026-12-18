@@ -14,6 +14,20 @@ from openai import OpenAI
 # Load environment variables from .env file
 load_dotenv()
 
+# Model used when OPENAI_REPO_MODEL is not set in the environment
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+
+# Examples shown to a stock model so it answers in GitHub search syntax.
+# Taken from llm/repo_training_dataset.jsonl, the fine-tuning data of the original model.
+FEW_SHOT_EXAMPLES = [
+    ("Search for repositories related to machine learning written in Python", "machine-learning language:python language:Jupyter-Notebook"),
+    ("Search for repositories that have the word 'tutorial' in the README file", "tutorial in:readme"),
+    ("Find repositories related to natural language processing by Google", "natural-language-processing OR nlp owner:google"),
+    ("education in cybersecurity", "cybersecurity AND education"),
+    ("AI and machine learning with TensorFlow", "(artificial-intelligence OR ai) AND machine-learning AND tensorflow"),
+    ("cryptography with the apache license", "cryptography license:apache-2.0"),
+]
+
 # Store the last user search requests in memory. eg. "[[Websites with flask][Websites with flask]]"
 # All the 'I feel lucky' requests are stored in this dictionary, because we know what the API response will be
 LAST_USER_SEARCH_REQUESTS: dict = {
@@ -95,16 +109,21 @@ def openai_api_request(user_search_request):
     # Set the context message for the OpenAI API request
     context_message = "You are a helpful assistant that takes user requests and converts them into queries for GitHub search according to the syntax. If the topic is related to AI, Machine Learning, Deep Learning or Data Science and the requested language is Python, add Jupyter Notebook as a language to the query. Respond with just the query and nothing else."
 
+    # Use the model from OPENAI_REPO_MODEL, or a stock model when it is not set
+    model = os.getenv("OPENAI_REPO_MODEL") or DEFAULT_OPENAI_MODEL
+
+    messages = [{"role": "system", "content": f"{context_message}"}]
+
+    # A stock (not fine-tuned) model learns the GitHub search syntax from examples
+    if not model.startswith("ft:"):
+        for example_request, example_query in FEW_SHOT_EXAMPLES:
+            messages.append({"role": "user", "content": example_request})
+            messages.append({"role": "assistant", "content": example_query})
+
+    messages.append({"role": "user", "content": f"{user_search_request}"})
+
     # Make OpenAI API request
-    completion = client.chat.completions.create(
-        # Set the fine-tuned model name
-        model=os.getenv("OPENAI_REPO_MODEL"),
-        # Set the messages
-        messages=[
-            {"role": "system", "content": f"{context_message}"},
-            {"role": "user", "content": f"{user_search_request}"},
-        ],
-    )
+    completion = client.chat.completions.create(model=model, messages=messages)
 
     # Set the response as the user query
     search_query: str = completion.choices[0].message.content
